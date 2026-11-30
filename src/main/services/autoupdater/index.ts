@@ -141,9 +141,48 @@ export default class AutoUpdater extends EventEmitterService<AutoUpdaterEvents> 
     let waitPromise: Promise<boolean> | null = null;
     if (wait) {
       waitPromise = new Promise<boolean>(resolve => {
-        this.once("not-available", () => resolve(false));
-        this.once("downloaded", () => resolve(true));
-        this.once("error", () => resolve(false));
+        let settled = false;
+        let timeout: NodeJS.Timeout | null = setTimeout(() => {
+          if (settled) return;
+          log.warn("AutoUpdater startup check timed out, continuing application startup");
+          settled = true;
+          cleanup();
+          resolve(false);
+        }, 5000);
+
+        const onAvailable = () => {
+          // Update is actively downloading; allow download to finish without the initial check timeout
+          if (timeout) {
+            clearTimeout(timeout);
+            timeout = null;
+          }
+        };
+        const onNotAvailable = () => finish(false);
+        const onDownloaded = () => finish(true);
+        const onError = () => finish(false);
+
+        const cleanup = () => {
+          if (timeout) {
+            clearTimeout(timeout);
+            timeout = null;
+          }
+          this.off("available", onAvailable);
+          this.off("not-available", onNotAvailable);
+          this.off("downloaded", onDownloaded);
+          this.off("error", onError);
+        };
+
+        const finish = (result: boolean) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(result);
+        };
+
+        this.once("available", onAvailable);
+        this.once("not-available", onNotAvailable);
+        this.once("downloaded", onDownloaded);
+        this.once("error", onError);
       });
     }
 
